@@ -178,6 +178,9 @@ def run_analysis(min_years=3, expiry_weekday=1, progress=None):
             "SeaMax%":sea_max,"SeaMin%":sea_min,"SeaYrs":sea_yrs,
         })
 
+    if not records:
+        raise RuntimeError("Yahoo Finance returned usable price history for no tickers in the universe. "
+                           "The source may be rate-limiting this IP — wait a few minutes and retry.")
     df = pd.DataFrame(records).reset_index(drop=True)
 
     # Momentum score: missing horizons get a neutral rank (0.5). The old na_option="bottom"
@@ -193,7 +196,7 @@ def run_analysis(min_years=3, expiry_weekday=1, progress=None):
     sect_agg = (df.groupby("Sector")[
         ["1D%","1W%","1M%","3M%","6M%","RSI","HV%","MomScore","Beta","Sharpe","IV_Rank"]]
         .mean().round(2).reset_index())
-    sect_agg["Count"]    = df.groupby("Sector")["Ticker"].count().values
+    sect_agg["Count"]    = sect_agg["Sector"].map(df.groupby("Sector").size())
     sect_agg["Gainers"]  = df[df["1W%"]>0].groupby("Sector")["Ticker"].count().reindex(sect_agg["Sector"],fill_value=0).values
     sect_agg["Breadth%"] = (sect_agg["Gainers"]/sect_agg["Count"]*100).round(1)
     sect_agg = sect_agg.sort_values("1W%", ascending=False).reset_index(drop=True)
@@ -219,8 +222,8 @@ def run_analysis(min_years=3, expiry_weekday=1, progress=None):
     total=len(df); gainers_1w=int((df["1W%"]>0).sum()); losers_1w=int((df["1W%"]<0).sum())
     flat_1w=total-gainers_1w-losers_1w; avg_1w=round(float(df["1W%"].mean()),2)
     avg_1m=round(float(df["1M%"].mean()),2); ob_count=int((df["RSI"]>=70).sum())
-    os_count=int((df["RSI"]<=30).sum()); macd_bull_c=int((df["MACD_Bull"]==True).sum())
-    golden_c=int((df["GoldenX"]==True).sum())
+    os_count=int((df["RSI"]<=30).sum()); macd_bull_c=int(df["MACD_Bull"].fillna(False).astype(bool).sum())
+    golden_c=int(df["GoldenX"].fillna(False).astype(bool).sum())
     avg_iv_rank=round(float(df["IV_Rank"].dropna().mean()),1)
     avg_hv=round(float(df["HV%"].dropna().mean()),1)
     best_tk =df.loc[df["1W%"].idxmax(),"Ticker"] if df["1W%"].notna().any() else "—"

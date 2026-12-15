@@ -11,31 +11,15 @@ import pandas as pd
 import streamlit as st
 
 from pipeline import run_analysis
-from ai import run_ai
+from insights import build_insights
 from charts import build_charts
 from pdf_builder import build_pdf
+from html_builder import build_html
 
 st.set_page_config(page_title="NSE Market Intelligence", page_icon="📈", layout="wide")
 
 _RENDER_LOCK = threading.Lock()          # matplotlib / ReportLab are not thread-safe
 EXPIRY_CHOICES = {"Tuesday (NSE, since Sep-2025)": 1, "Thursday (legacy)": 3}
-
-AI_FALLBACK = {
-    "ai_market_summary": "[AI commentary skipped — no OpenRouter API key supplied]",
-    "ai_sea_reasoning": "[AI commentary skipped — no OpenRouter API key supplied]",
-    "ai_sector_picks": [{"sector": "—", "outlook": "N/A", "signal": "—", "top_pick": "—", "reason": "AI disabled"}],
-    "ai_options_ideas": [{"ticker": "—", "strategy": "—", "rationale": "AI disabled", "direction": "Neutral", "risk": "Med"}],
-    "ai_risk_alerts": [{"title": "AI disabled", "detail": "Add an OpenRouter key to enable AI risk alerts.", "sev": "LOW", "category": "Technical"}],
-    "ai_watchlist": [{"ticker": "—", "sector": "—", "thesis": "AI disabled", "catalyst": "—", "timeframe": "1W"}],
-}
-
-
-def secret_key() -> str:
-    try:
-        return st.secrets.get("OPENROUTER_API_KEY", "") or ""
-    except Exception:
-        return ""
-
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def cached_analysis(min_years: int, expiry_weekday: int, day_key: str):
@@ -46,25 +30,10 @@ def cached_analysis(min_years: int, expiry_weekday: int, day_key: str):
 # ───────────────────────── sidebar ─────────────────────────
 with st.sidebar:
     st.title("📈 NSE Intelligence")
-    st.caption("F&O universe · 28 metrics · 14 charts · PDF report")
+    st.caption("F&O universe · 28 metrics · 14 charts · PDF + HTML + CSV downloads")
 
     expiry_label = st.selectbox("Monthly expiry weekday", list(EXPIRY_CHOICES))
     min_years = st.slider("Min. years of history for seasonality", 2, 8, 3)
-
-    st.divider()
-    use_ai = st.toggle("AI commentary (OpenRouter)", value=True)
-    default_key = secret_key()
-    key_in = ""
-    if use_ai:
-        if default_key:
-            st.success("API key loaded from app secrets")
-        else:
-            key_in = st.text_input("OpenRouter API key", type="password",
-                                   help="Kept in memory for this session only.")
-        model = st.text_input("Model", value="openrouter/free")
-    else:
-        model = "openrouter/free"
-    api_key = default_key or key_in
 
     st.divider()
     run = st.button("▶ Generate report", type="primary", width="stretch")
@@ -81,21 +50,18 @@ if run:
             st.write("📡 Downloading prices & computing metrics (≈1–2 min on first run) …")
             ctx = cached_analysis(min_years, EXPIRY_CHOICES[expiry_label], day_key)
 
-            if use_ai and api_key:
-                st.write("🤖 Running 6 AI analyses …")
-                ai = run_ai(ctx, api_key, model)
-            else:
-                ai = AI_FALLBACK
-            full = {**ctx, **ai, "OR_MODEL": model}
+            st.write("🧮 Computing rule-based insights …")
+            full = {**ctx, "insights": build_insights(ctx)}
 
             st.write("📊 Rendering 14 charts …")
             with _RENDER_LOCK:
                 CH = build_charts(full)
-                st.write("📝 Assembling PDF report …")
+                st.write("📝 Assembling PDF + HTML reports …")
                 pdf_bytes = build_pdf(full, CH)
+                html_bytes = build_html(full, CH)
 
             st.session_state["rep"] = {
-                "ctx": full, "CH": CH, "pdf": pdf_bytes,
+                "ctx": full, "CH": CH, "pdf": pdf_bytes, "html": html_bytes,
                 "csv": ctx["df"].to_csv(index=False).encode("utf-8"),
             }
             status.update(label="Report ready", state="complete", expanded=False)
@@ -109,8 +75,11 @@ if not rep:
     st.header("NSE Market Intelligence")
     st.write("Click **Generate report** in the sidebar. The first run downloads ~1 year of daily and 10 years of "
              "monthly prices for the F&O universe, computes 28 indicators per stock, and builds the dashboard "
-             "plus a downloadable PDF report.")
+             "plus downloadable PDF, interactive HTML and CSV reports.")
     st.stop()
+
+if not rep:  # bare mode: st.stop() above is a no-op outside `streamlit run`
+    raise SystemExit(0)
 
 c = rep["ctx"]; CH = rep["CH"]; df = c["df"]; sect = c["sect_agg"]
 
@@ -127,13 +96,23 @@ k[3].metric("RSI ≥70 / ≤30", f"{c['ob_count']} / {c['os_count']}")
 k[4].metric("MACD bull · Golden X", f"{c['macd_bull_c']} · {c['golden_c']}")
 k[5].metric("Avg HV Rank", f"{c['avg_iv_rank']:.1f}", f"HV {c['avg_hv']:.1f}%", delta_color="off")
 
-d1, d2, _ = st.columns([1, 1, 3])
-d1.download_button("⬇ PDF report", rep["pdf"],
+st.subheader("⬇ Downloads")
+d1, d2, d3 = st.columns(3)
+d1.download_button("📄 PDF report", rep["pdf"],
                    file_name=f"NSE_Intelligence_{c['report_dt']}.pdf",
-                   mime="application/pdf",
-                   width="stretch")
-d2.download_button("⬇ All metrics (.csv)", rep["csv"], file_name=f"nse_metrics_{c['report_dt']}.csv",
-                   mime="text/csv", width="stretch")
+                   mime="application/pdf", width="stretch",
+                   help="Styled, print-ready multi-page report (landscape A4).")
+d1.caption("Best for sharing / printing.")
+d2.download_button("🌐 Interactive HTML", rep["html"],
+                   file_name=f"NSE_Intelligence_{c['report_dt']}.html",
+                   mime="text/html", width="stretch",
+                   help="Single self-contained file: sortable tables, screener search/filter, embedded charts.")
+d2.caption("Best for exploring on screen — works offline.")
+d3.download_button("📊 All metrics (.csv)", rep["csv"],
+                   file_name=f"nse_metrics_{c['report_dt']}.csv",
+                   mime="text/csv", width="stretch",
+                   help="Every metric for every ticker — for Excel / your own analysis.")
+d3.caption("Best for spreadsheets and analysis.")
 
 
 # ───────────────────────── helpers ─────────────────────────
@@ -165,7 +144,7 @@ def table(d, cols, height=None):
 
 
 # ───────────────────────── tabs ─────────────────────────
-tabs = st.tabs(["Overview", "Sectors", "Movers", "Momentum", "Options", "Seasonality", "Screener", "AI"])
+tabs = st.tabs(["Overview", "Sectors", "Movers", "Momentum", "Options", "Seasonality", "Screener", "Insights"])
 
 with tabs[0]:
     a, b = st.columns(2)
@@ -192,7 +171,7 @@ with tabs[2]:
         st.subheader("Near 52-week low")
         table(df.nsmallest(12, "52WL%"), ["Ticker", "Sector", "LTP", "52WL%", "RSI", "MomScore"])
     st.subheader("Golden-cross stocks (SMA50 > SMA200)")
-    table(df[df["GoldenX"] == True].nlargest(12, "MomScore"),
+    table(df[df["GoldenX"].fillna(False).astype(bool)].nlargest(12, "MomScore"),
           ["Ticker", "Sector", "LTP", "MomScore", "RSI", "1W%", "1M%", "Beta"])
     img(12)
 
@@ -249,23 +228,25 @@ with tabs[6]:
     st.dataframe(v.sort_values("MomScore", ascending=False)[allcols], hide_index=True, width="stretch",
                  height=620, column_config={k_: x for k_, x in CFG.items() if k_ in allcols})
 
+ins = c["insights"]
 with tabs[7]:
-    st.subheader("Market commentary")
-    st.write(c["ai_market_summary"])
+    st.caption("Rule-based only — every line below is derived directly from the metrics on this page.")
+    st.subheader("Market summary")
+    st.write(ins["market_summary"])
     st.subheader(f"{c['next_m_name']} seasonality")
-    st.write(c["ai_sea_reasoning"])
+    st.write(ins["sea_reasoning"])
     a, b = st.columns(2)
     with a:
         st.subheader("Sector picks")
-        st.dataframe(pd.DataFrame(c["ai_sector_picks"]), hide_index=True, width="stretch")
-        st.subheader("Options ideas")
-        st.dataframe(pd.DataFrame(c["ai_options_ideas"]), hide_index=True, width="stretch")
+        st.dataframe(pd.DataFrame(ins["sector_picks"]), hide_index=True, width="stretch")
+        st.subheader("Options candidates")
+        st.dataframe(pd.DataFrame(ins["options_ideas"]), hide_index=True, width="stretch")
     with b:
-        st.subheader("Risk alerts")
-        st.dataframe(pd.DataFrame(c["ai_risk_alerts"]), hide_index=True, width="stretch")
+        st.subheader("Risk flags")
+        st.dataframe(pd.DataFrame(ins["risk_alerts"]), hide_index=True, width="stretch")
         st.subheader("Watchlist")
-        st.dataframe(pd.DataFrame(c["ai_watchlist"]), hide_index=True, width="stretch")
+        st.dataframe(pd.DataFrame(ins["watchlist"]), hide_index=True, width="stretch")
 
 st.divider()
-st.caption("Data: Yahoo Finance via yfinance · metrics computed locally · AI commentary via OpenRouter. "
+st.caption("Data: Yahoo Finance via yfinance · metrics and insights computed locally (rule-based). "
            "Informational only — not investment advice.")

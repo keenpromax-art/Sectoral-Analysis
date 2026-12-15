@@ -95,7 +95,7 @@ def fv(x, fmt="{:.1f}", dash="—"):
 def sect_color(s): return SECTOR_COLOR.get(str(s), "#475569")
 
 
-def clean_ai(text):
+def clean_text(text):
     text = re.sub(r"\*\*|__|`", "", str(text))
     text = re.sub(r"^\s*#{1,6}\s*", "", text, flags=re.M)
     return [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
@@ -114,7 +114,11 @@ def im(png, w, maxh=5.7, align="CENTER"):
 
 def build_pdf(ctx, CH):
     """Returns the report as PDF bytes."""
+    if not ctx.get("insights"):
+        from insights import build_insights
+        ctx = {**ctx, "insights": build_insights(ctx)}
     c = SimpleNamespace(**ctx)
+    ins = c.insights
     df, sect = c.df, c.sect_agg
     LABEL = {"IV_Rank": "HV Rank", "MomScore": "Mom", "Stoch_K": "Stoch", "MACD_Bull": "MACD", "GoldenX": "GX/DX",
              "SeaAvg%": f"{c.next_m_abbr} Avg%", "SeaWR%": "Win%", "SeaSharpe": "Sea Sharpe", "SeaYrs": "Yrs",
@@ -124,8 +128,11 @@ def build_pdf(ctx, CH):
     # ── building blocks ────────────────────────────────────────
     def H1(text, new_page=True):
         if new_page: S.append(PageBreak())
-        S.append(Paragraph(esc(text), pstyle(17, NAVY, True, after=2)))
-        S.append(HRFlowable(width="100%", thickness=1.2, color=_hx("00C872"), spaceAfter=8))
+        t = Table([[Paragraph(esc(text), pstyle(13, "FFFFFF", True))]], colWidths=[CONTENT_W * inch])
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), _hx(NAVY)),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 10), ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                               ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 7)]))
+        S.append(t); gap(8)
 
     def H2(text):
         S.append(Paragraph(esc(text), pstyle(11.5, "1F3A5F", True, before=8, after=4, keep=True)))
@@ -167,12 +174,13 @@ def build_pdf(ctx, CH):
         aligns = ["l" if x in ("Ticker", "Sector") else "c" for x in cols]
         tbl([LABEL.get(x, x) for x in cols], df_rows(d, cols), widths=widths, size=size, aligns=aligns)
 
-    def ai_box(text, label):
-        paras = [Paragraph(esc(label), pstyle(7.5, PURP, True, after=4))]
-        paras += [Paragraph(esc(b), pstyle(9, INK, lead=12.5, after=5)) for b in clean_ai(text)]
+    def note_box(text, label):
+        paras = [Paragraph(esc(label), pstyle(7.5, NAVY, True, after=4))]
+        paras += [Paragraph(esc(b), pstyle(9, INK, lead=12.5, after=5)) for b in clean_text(text)]
         t = Table([[paras]], colWidths=[CONTENT_W * inch])
-        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), _hx("F5F0FC")),
-                               ("BOX", (0, 0), (-1, -1), .6, _hx("C9B6E8")),
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), _hx("EFF4FA")),
+                               ("BOX", (0, 0), (-1, -1), .6, _hx("9FB3C8")),
+                               ("LINEBELOW", (0, 0), (-1, -1), 2, _hx("00C872")),
                                ("LEFTPADDING", (0, 0), (-1, -1), 9), ("RIGHTPADDING", (0, 0), (-1, -1), 9),
                                ("TOPPADDING", (0, 0), (-1, -1), 7), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
         S.append(t); gap(8)
@@ -201,13 +209,21 @@ def build_pdf(ctx, CH):
         S.append(t); gap(6)
 
     # ── cover ──────────────────────────────────────────────────
-    S.append(Paragraph("NSE MARKET INTELLIGENCE REPORT", pstyle(26, NAVY, True, lead=30, after=2)))
-    S.append(HRFlowable(width="100%", thickness=1.2, color=_hx(NAVY), spaceAfter=6))
-    S.append(Paragraph(esc(f"{c.week_str}  ·  Generated {c.gen_ts}  ·  F&O universe: {c.total} tickers · "
-                           f"{len(sect)} sectors · 28 metrics per ticker"), pstyle(9, MUTED, after=3)))
-    S.append(Paragraph(esc(f"Nifty 50: {c.nifty_ltp:,.0f}  ({c.nifty_1w:+.2f}% 1W · {c.nifty_1m:+.2f}% 1M)   |   "
-                           f"Next monthly expiry: {c.expiry_date.strftime('%d %b %Y')} ({c.days_to_expiry} days)   |   "
-                           f"Seasonality month: {c.next_m_name}"), pstyle(9, INK, True, after=8)))
+    banner = Table([[Paragraph("NSE MARKET INTELLIGENCE REPORT", pstyle(24, "FFFFFF", True, lead=28, after=4))],
+                    [Paragraph(esc(f"{c.week_str}  ·  Generated {c.gen_ts}  ·  F&O universe: {c.total} tickers · "
+                                   f"{len(sect)} sectors · 28 metrics per ticker"), pstyle(10, "C7D4E6", after=2))],
+                    [Paragraph(esc(f"Nifty 50: {c.nifty_ltp:,.0f}  ({c.nifty_1w:+.2f}% 1W · {c.nifty_1m:+.2f}% 1M)   |   "
+                                   f"Next monthly expiry: {c.expiry_date.strftime('%d %b %Y')} ({c.days_to_expiry} days)   |   "
+                                   f"Seasonality month: {c.next_m_name}"), pstyle(9, "FFFFFF", True))]],
+                   colWidths=[CONTENT_W * inch])
+    banner.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), _hx(NAVY)),
+                                ("LEFTPADDING", (0, 0), (-1, -1), 14), ("RIGHTPADDING", (0, 0), (-1, -1), 14),
+                                ("TOPPADDING", (0, 0), (0, 0), 12), ("BOTTOMPADDING", (0, -1), (-1, -1), 12),
+                                ("LINEBELOW", (0, -1), (-1, -1), 3, _hx("00C872"))]))
+    S.append(banner); gap(10)
+    S.append(Paragraph(esc("Contents — 1 Market Overview · 2 Sector Analysis · 3 Movers · 4 Momentum · "
+                           "5 Options Analytics · 6 Seasonality · Appendix: all tickers"),
+                       pstyle(8.5, MUTED, after=8)))
     H2("Market Snapshot")
     sg = lambda v: POS_C if v >= 0 else NEG_C
     kpi_grid([
@@ -227,13 +243,14 @@ def build_pdf(ctx, CH):
         ("Monthly expiry", f"{c.days_to_expiry}d", c.expiry_date.strftime("%d %b %Y"), GOLD_C),
         ("Avg HV 20D", f"{c.avg_hv:.1f}%", "annualised universe avg", BLUE),
     ])
-    H2("AI Market Commentary")
-    ai_box(c.ai_market_summary, f"AI ANALYST · {c.OR_MODEL}")
+    H2("Market Summary")
+    note_box(ins["market_summary"], "MARKET SUMMARY · RULE-BASED (derived from the metrics in this report)")
 
     # ── 1 overview ─────────────────────────────────────────────
     H1("1 · Market Overview")
-    right = [im(CH[9], 3.3, 2.6), Spacer(1, 6), im(CH[8], 4.3, 3.0)]
-    t = Table([[im(CH[1], 4.5, 5.3), right]], colWidths=[CONTENT_W / 2 * inch] * 2)
+    _im_or_blank = lambda n, w, h: im(CH[n], w, h) if CH.get(n) else Spacer(1, 1)
+    right = [_im_or_blank(9, 3.3, 2.6), Spacer(1, 6), _im_or_blank(8, 4.3, 3.0)]
+    t = Table([[_im_or_blank(1, 4.5, 5.3), right]], colWidths=[CONTENT_W / 2 * inch] * 2)
     t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("ALIGN", (0, 0), (-1, -1), "CENTER")]))
     S.append(t); gap(6)
 
@@ -250,17 +267,17 @@ def build_pdf(ctx, CH):
     tbl(["Sector", "#", "1D%", "1W%", "1M%", "3M%", "6M%", "RSI", "HV%", "HV Rank", "Beta", "Sharpe", "Breadth"],
         rows, widths=[1.8, .5, .9, .9, .9, .9, .9, .7, .8, .7, .7, .8, .9], aligns=["l"] + ["c"] * 12)
 
-    H2("AI Risk Alerts")
+    H2("Risk Flags (rule-based)")
     rk = []
-    for r in c.ai_risk_alerts[:4]:
+    for r in ins["risk_alerts"][:5]:
         sev = str(r.get("sev", "MED")).upper()
         rk.append([(sev, NEG_C if sev == "HIGH" else GOLD_C if sev == "MED" else POS_C, True),
                    (str(r.get("title", "Risk")), INK, True), str(r.get("detail", "—")), str(r.get("category", "—"))])
     tbl(["Severity", "Risk", "Detail", "Category"], rk, widths=[.8, 2.4, 5.6, 1.2], aligns=["c", "l", "l", "c"], size=8)
 
-    H2("AI Weekly Watchlist")
+    H2("Weekly Watchlist (rule-based)")
     wl = []
-    for w in c.ai_watchlist[:6]:
+    for w in ins["watchlist"][:6]:
         tk = str(w.get("ticker", "—")); row = df[df["Ticker"] == tk]
         if not row.empty:
             r0 = row.iloc[0]; m = [f_ltp(r0["LTP"]), f_pct(r0["1W%"]), f_rsi(r0["RSI"]), f_mom(r0["MomScore"])]
@@ -272,9 +289,9 @@ def build_pdf(ctx, CH):
 
     # ── 2 sectors ──────────────────────────────────────────────
     H1("2 · Sector Analysis")
-    H2("AI Sector Picks — next week")
+    H2("Sector Picks — next week (rule-based)")
     sp = []
-    for p in c.ai_sector_picks[:4]:
+    for p in ins["sector_picks"][:4]:
         s_ = str(p.get("sector", "—")); out = str(p.get("outlook", "N/A"))
         oc = POS_C if "Bull" in out else NEG_C if "Bear" in out else GOLD_C
         row = sect[sect["Sector"] == s_]
@@ -303,7 +320,7 @@ def build_pdf(ctx, CH):
     S.append(PageBreak())
     H2("Golden Cross Stocks — SMA50 > SMA200, sorted by momentum")
     cg = ["Ticker", "Sector", "LTP", "MomScore", "RSI", "1W%", "1M%", "Beta"]
-    df_table(df[df["GoldenX"] == True].nlargest(12, "MomScore")[cg], cg)
+    df_table(df[df["GoldenX"].fillna(False).astype(bool)].nlargest(12, "MomScore")[cg], cg)
     H2("Expected Move vs Actual 1W")
     full(12, 5.2, 3.3)
 
@@ -329,9 +346,9 @@ def build_pdf(ctx, CH):
     S.append(Paragraph("No implied-volatility feed is used: 'HV Rank' is where current 20-day historical volatility sits "
                        "within its own 1-year range, and straddle / expected-move figures use HV as the volatility input. "
                        "Treat them as proxies, not market quotes.", pstyle(8, MUTED, italic=True, after=6)))
-    H2("AI Options Trade Ideas")
+    H2("Options Candidates (rule-based)")
     oi = []
-    for p in c.ai_options_ideas[:4]:
+    for p in ins["options_ideas"][:4]:
         tk = str(p.get("ticker", "—")); dire = str(p.get("direction", "Neutral")); risk = str(p.get("risk", "Med"))
         dc = POS_C if dire == "Bullish" else NEG_C if dire == "Bearish" else GOLD_C
         rc = NEG_C if risk == "High" else GOLD_C if risk == "Med" else POS_C
@@ -362,8 +379,8 @@ def build_pdf(ctx, CH):
     df_table(c.top_sea[ct], ct)
     full(6, 5.2, 3.6)
     S.append(PageBreak())
-    H2("AI Seasonality Analysis")
-    ai_box(c.ai_sea_reasoning, f"AI ANALYST · {c.next_m_name.upper()} DEEP-DIVE")
+    H2("Seasonality Notes (rule-based)")
+    note_box(ins["sea_reasoning"], f"{c.next_m_name.upper()} SEASONALITY · FROM 10Y MONTHLY HISTORY")
 
     # ── appendix ───────────────────────────────────────────────
     H1("Appendix · All Tickers  (sorted by momentum score)")
@@ -373,7 +390,7 @@ def build_pdf(ctx, CH):
            "Beta", "Sharpe", "Signals", "MomScore", "SeaAvg%", "SeaWR%"]
     df_table(df.sort_values("MomScore", ascending=False)[APP], APP, size=6,
              widths=[1.0, 1.15, 1.1, .85, .85, .85, .85, .85, .85, .6, .6, .55, .8, .5, .55, .6, .55, .85, .65])
-    S.append(Paragraph("Data: yfinance · Metrics computed locally · AI commentary by OpenRouter. Informational purposes "
+    S.append(Paragraph("Data: yfinance · Metrics and insights computed locally (rule-based). Informational purposes "
                        "only — not investment advice.", pstyle(7.5, MUTED, italic=True, before=8)))
 
     # ── render ─────────────────────────────────────────────────

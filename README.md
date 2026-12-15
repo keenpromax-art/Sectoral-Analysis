@@ -1,19 +1,27 @@
 # NSE Market Intelligence (Streamlit)
 
 F&O universe (~209 stocks) · 28 metrics per ticker · 14 charts · options analytics (HV-based Black-Scholes) ·
-seasonality · optional AI commentary · downloadable PDF report + CSV.
+seasonality · rule-based insights computed locally · downloadable reports: **PDF**, **interactive HTML**, and **CSV**.
+
+No API key or external service is needed — all metrics and insights are computed in this repo from Yahoo Finance data.
 
 ## Run locally
     pip install -r requirements.txt
     streamlit run app.py
 
+Then click **Generate report** in the sidebar. First run takes ~1–2 min; market data is cached for 1 hour.
+
+## Downloads
+| Format | What it is |
+|---|---|
+| 📄 PDF report | Styled, print-ready multi-page report (landscape A4) — best for sharing/printing |
+| 🌐 Interactive HTML | Single self-contained file: embedded charts, clickable-to-sort tables, searchable/filterable screener — works offline |
+| 📊 CSV | All 28 metrics for every ticker — for Excel / further analysis |
+
 ## Deploy on Streamlit Community Cloud
-1. Push this folder to a GitHub repo (the `.gitignore` keeps secrets out).
+1. Push this folder to a GitHub repo.
 2. Go to https://share.streamlit.io → **New app** → pick the repo, branch, main file `app.py`.
-3. (Optional AI) **Advanced settings → Secrets**, paste:
-       OPENROUTER_API_KEY = "sk-or-..."
-   Without it, users can still type a key in the sidebar (kept in session memory only), or turn AI off.
-4. Deploy. First report takes ~1–2 min; market data is cached for 1 hour.
+3. Deploy. First report takes ~1–2 min; market data is cached for 1 hour.
 
 ## Files
 | File | Purpose |
@@ -21,9 +29,10 @@ seasonality · optional AI commentary · downloadable PDF report + CSV.
 | `app.py` | Streamlit UI (sidebar, tabs, screener, downloads) |
 | `pipeline.py` | Yahoo Finance download + all per-ticker metrics |
 | `quant.py` | Indicator / Black-Scholes maths |
-| `ai.py` | 6 OpenRouter calls (skipped when no key) |
+| `insights.py` | Rule-based summaries, picks, risk flags and watchlist (pure local computation) |
 | `charts.py` | 14 matplotlib charts → PNG |
 | `pdf_builder.py` | PDF report assembly (ReportLab) |
+| `html_builder.py` | Interactive single-file HTML report (inline CSS/JS, no dependencies) |
 | `universe.py` | Ticker list, sector map, colours |
 
 ## Notes
